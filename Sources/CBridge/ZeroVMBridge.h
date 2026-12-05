@@ -1,0 +1,21 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+#ifndef ZEROVM_BRIDGE_H
+#define ZEROVM_BRIDGE_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+uint64_t zerovm_available_memory(void);
+int zerovm_physical_footprint(uint64_t *bytes);
+int zerovm_debugger_attached(void);
+bool zerovm_in_livecontainer(void);
+
+// Returns an XML slice borrowed from the supplied on-disk Mach-O image.
+const uint8_t *zerovm_entitlements_xml(const uint8_t *image, size_t image_size,
+                                      size_t *xml_size);
+int zerovm_signed_canary(void);
+bool zerovm_probe_qemu(const char *path, char *error, size_t capacity);
+
+#endif

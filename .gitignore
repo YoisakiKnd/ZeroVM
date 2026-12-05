@@ -1,0 +1,6 @@
+/.build/
+/dist/
+/sysroot-ios-arm64/
+/ZeroVM.xcodeproj/
+/DerivedData/
+.DS_Store

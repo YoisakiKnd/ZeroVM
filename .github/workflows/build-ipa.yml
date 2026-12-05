@@ -1,0 +1,66 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+name: Build ZeroVM Phase 0 IPA
+
+on:
+  workflow_dispatch:
+    inputs:
+      bundle_id:
+        description: Provisionable bundle identifier for both IPA flavors
+        required: false
+        default: org.zerovm.app
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  core:
+    uses: ./.github/workflows/build-core-libs.yml
+
+  ipa:
+    needs: core
+    runs-on: macos-15
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        flavor: [jit, tcti]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: zerovm-core-ios-arm64-${{ matrix.flavor }}
+          path: dist/core/${{ matrix.flavor }}
+      - name: Generate Xcode project
+        run: |
+          brew list --versions xcodegen >/dev/null || brew install xcodegen
+          xcodegen generate --spec project.yml
+      - name: Build unsigned app
+        env:
+          BUNDLE_ID: ${{ inputs.bundle_id }}
+        run: |
+          [[ "$BUNDLE_ID" =~ ^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$ ]]
+          mkdir -p .build
+          set -o pipefail
+          xcodebuild -project ZeroVM.xcodeproj -scheme ZeroVM \
+            -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath .build/app CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            PRODUCT_BUNDLE_IDENTIFIER="$BUNDLE_ID" build | tee .build/xcodebuild.log
+      - name: Sign and package IPA
+        env:
+          FLAVOR: ${{ matrix.flavor }}
+        run: scripts/package-ipa.sh .build/app/Build/Products/Release-iphoneos/ZeroVM.app "$FLAVOR"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: zerovm-ipa-${{ matrix.flavor }}
+          path: dist/ipa/${{ matrix.flavor }}/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: zerovm-ipa-logs-${{ matrix.flavor }}
+          path: .build/xcodebuild.log
+          include-hidden-files: true
+          if-no-files-found: ignore

@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# name|version|SPDX license|filename|SHA-256|upstream URL
+libucontext|1.3.2|LicenseRef-libucontext|libucontext-1.3.2.tar.gz|4faf1838a15d61efe27ddac24fded2c290929eb3a1fefc72f952ae96d5bda006|https://codeload.github.com/kaniini/libucontext/tar.gz/refs/tags/libucontext-1.3.2
+libffi|3.4.8|MIT|libffi-3.4.8.tar.gz|bc9842a18898bfacb0ed1252c4febcc7e78fa139fd27fdc7a3e30d9d9356119b|https://github.com/libffi/libffi/releases/download/v3.4.8/libffi-3.4.8.tar.gz
+glib|2.84.4|LGPL-2.1-or-later|glib-2.84.4.tar.xz|8a9ea10943c36fc117e253f80c91e477b673525ae45762942858aef57631bb90|https://download.gnome.org/sources/glib/2.84/glib-2.84.4.tar.xz
+pcre2|10.44|BSD-3-Clause|pcre2-10.44.tar.bz2|d34f02e113cf7193a1ebf2770d3ac527088d485d4e047ed10e5d217c6ef5de96|https://github.com/PCRE2Project/pcre2/releases/download/pcre2-10.44/pcre2-10.44.tar.bz2
+pcre2-meson|10.44-2|MIT|pcre2_10.44-2_patch.zip|4336d422ee9043847e5e10dbbbd01940d4c9e5027f31ccdc33a7898a1ca94009|https://wrapdb.mesonbuild.com/v2/pcre2_10.44-2/get_patch
+proxy-libintl|33934de09af6a6627eb44e310a8079df009abdbb|LGPL-2.0-or-later|proxy-libintl-33934de.tar.gz|4ab5af85ec6124cb526a15c58bbc0877d241807e30855779808dbf9292d861aa|https://codeload.github.com/frida/proxy-libintl/tar.gz/33934de09af6a6627eb44e310a8079df009abdbb
+pixman|0.46.4|MIT|pixman-0.46.4.tar.gz|d09c44ebc3bd5bee7021c79f922fe8fb2fb57f7320f55e97ff9914d2346a591c|https://www.cairographics.org/releases/pixman-0.46.4.tar.gz
+slirp|4.9.7|BSD-3-Clause|libslirp-v4.9.7.tar.bz2|363dfacf2821758c52388303b691093030b43ce8fd63142a55e878cbeb9a889c|https://gitlab.freedesktop.org/slirp/libslirp/-/archive/v4.9.7/libslirp-v4.9.7.tar.bz2
+libfdt|b6910bec11614980a21e46fbccc35934b671bd81|BSD-2-Clause|dtc-b6910be.tar.gz|e115f987eec23a1ba25150a46ced1675de3716072d3b4905afb3a9cda0f007c7|https://codeload.github.com/dgibson/dtc/tar.gz/b6910bec11614980a21e46fbccc35934b671bd81
+qemu|10.0.12-utm|GPL-2.0-only|qemu-10.0.12-utm.tar.xz|7c9605290b34152debb842e965a55d2e4fbba4793e536ab677b4027e5dc0ba1a|https://github.com/utmapp/qemu/releases/download/v10.0.12-utm/qemu-10.0.12-utm.tar.xz

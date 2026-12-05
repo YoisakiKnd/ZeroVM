@@ -1,0 +1,206 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+import Foundation
+import SwiftUI
+import UIKit
+
+@main
+struct ZeroVMApp: App {
+    var body: some Scene {
+        WindowGroup {
+            PhaseZeroView()
+        }
+    }
+}
+
+@MainActor
+private struct PhaseZeroView: View {
+    @Environment(\.scenePhase) private var scenePhase
+    @StateObject private var log = PhaseZeroLog()
+    @State private var available = "等待采样"
+    @State private var footprint = "等待采样"
+    @State private var debugger = "等待采样"
+    @State private var entitlements: [String: Bool]?
+    @State private var qemuResult = "等待检查"
+    @State private var canary = "等待检查"
+    @State private var didStart = false
+    @State private var isChecking = false
+    @State private var copied = false
+
+    private let memoryEntitlement = "com.apple.developer.kernel.increased-memory-limit"
+    private let bundle = Bundle.main
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section("设备与签名") {
+                    LabeledContent("iOS", value: UIDevice.current.systemVersion)
+                    LabeledContent("QEMU 风味", value: bundle.object(forInfoDictionaryKey: "ZeroVMCoreFlavor") as? String ?? "未知")
+                    LabeledContent("get-task-allow", value: entitlementStatus("get-task-allow"))
+                    LabeledContent("额外内存权限", value: entitlementStatus(memoryEntitlement))
+                    LabeledContent("调试器", value: debugger)
+                    if zerovm_in_livecontainer() {
+                        Text("LiveContainer 用户请在 StikDebug 中选择 Use LiveContainer’s Bundle ID。")
+                            .font(.footnote)
+                    }
+                    Button("打开 StikDebug") { openDebugger() }
+                }
+
+                Section("实时内存") {
+                    LabeledContent("os_proc_available_memory", value: available)
+                    LabeledContent("phys_footprint", value: footprint)
+                }
+
+                Section("运行时自检") {
+                    LabeledContent("QEMU 载入及入口点", value: qemuResult)
+                    LabeledContent("签名指令对照", value: canary)
+                    LabeledContent("256 MiB TXM JIT", value: "未启用")
+                    Button("重新自检") { Task { await runChecks() } }
+                        .disabled(isChecking)
+                }
+
+                Section("设备日志") {
+                    Button(copied ? "已复制日志" : "复制日志") {
+                        UIPasteboard.general.string = log.text
+                        copied = true
+                    }
+                    .disabled(log.text.isEmpty)
+                    Text("Documents/Logs/zerovm-latest.log")
+                        .font(.footnote.monospaced())
+                        .foregroundStyle(.secondary)
+                    if let error = log.diskError {
+                        Text("落盘失败：\(error)").foregroundStyle(.red)
+                    }
+                    Text(log.text)
+                        .font(.caption.monospaced())
+                        .textSelection(.enabled)
+                }
+            }
+            .navigationTitle("ZeroVM · Phase 0")
+        }
+        .task(id: scenePhase) {
+            guard scenePhase == .active else { return }
+            if !didStart {
+                didStart = true
+                log.record("ZeroVM 启动，iOS \(UIDevice.current.systemVersion)，PID \(ProcessInfo.processInfo.processIdentifier)")
+                await runChecks()
+            } else {
+                sampleDevice()
+            }
+
+            while !Task.isCancelled {
+                do {
+                    try await Task.sleep(nanoseconds: 2_000_000_000)
+                } catch {
+                    break
+                }
+                sampleDevice()
+            }
+        }
+    }
+
+    private func entitlementStatus(_ key: String) -> String {
+        guard let entitlements else { return "签名 XML 不可读" }
+        return entitlements[key] == true ? "已签入" : "未签入"
+    }
+
+    private func sampleDevice() {
+        let formatter = ByteCountFormatter()
+        formatter.countStyle = .binary
+        formatter.allowedUnits = [.useMB]
+        let availableBytes = zerovm_available_memory()
+        available = formatter.string(fromByteCount: Int64(clamping: availableBytes))
+
+        var physicalBytes: UInt64 = 0
+        let result = zerovm_physical_footprint(&physicalBytes)
+        footprint = result == 0 ? formatter.string(fromByteCount: Int64(clamping: physicalBytes)) : "Mach \(result)"
+
+        let observed = zerovm_debugger_attached()
+        let status = observed == 1 ? "已附加" : observed == 0 ? "等待附加" : "无法读取"
+        if status != debugger {
+            debugger = status
+            log.record("调试器 \(status)")
+        }
+    }
+
+    private func runChecks() async {
+        guard !isChecking else { return }
+        isChecking = true
+        copied = false
+        defer { isChecking = false }
+
+        entitlements = readSignature()
+        sampleDevice()
+        log.record("get-task-allow \(entitlementStatus("get-task-allow"))，额外内存权限 \(entitlementStatus(memoryEntitlement))")
+        log.record("可用内存 \(available)，物理占用 \(footprint)")
+
+        let start = DispatchTime.now().uptimeNanoseconds
+        let value = zerovm_signed_canary()
+        let elapsed = Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000
+        canary = String(format: "%d · %.4f ms", value, elapsed)
+        log.record("签名指令对照 \(canary)，TXM JIT 未启用")
+
+        guard let frameworks = bundle.privateFrameworksURL else {
+            qemuResult = "Frameworks 目录缺失"
+            log.record("QEMU \(qemuResult)")
+            return
+        }
+        let libraryURL = frameworks.appendingPathComponent("ZeroVMQEMU.framework/ZeroVMQEMU")
+        let check = await Task.detached(priority: .userInitiated) {
+            var error = [CChar](repeating: 0, count: 2048)
+            let success = libraryURL.path.withCString { path in
+                error.withUnsafeMutableBufferPointer {
+                    zerovm_probe_qemu(path, $0.baseAddress, $0.count)
+                }
+            }
+            return success ? nil : String(cString: error)
+        }.value
+        qemuResult = check == nil ? "通过" : "失败"
+        log.record(check.map { "QEMU 载入失败 \($0)" } ?? "QEMU 载入成功，3 个入口点已解析")
+    }
+
+    private func readSignature() -> [String: Bool]? {
+        guard let url = bundle.executableURL else { return nil }
+        do {
+            let image = try Data(contentsOf: url, options: .mappedIfSafe)
+            let xml = image.withUnsafeBytes { buffer -> Data? in
+                var size = 0
+                guard let bytes = zerovm_entitlements_xml(
+                    buffer.bindMemory(to: UInt8.self).baseAddress, buffer.count, &size
+                ) else { return nil }
+                return Data(bytes: bytes, count: size)
+            }
+            guard let xml else { return nil }
+            let plist = try PropertyListSerialization.propertyList(from: xml, format: nil)
+            return (plist as? [String: Any])?.compactMapValues { $0 as? Bool }
+        } catch {
+            log.record("读取签名失败 \(error.localizedDescription)")
+            return nil
+        }
+    }
+
+    private func openDebugger() {
+        guard entitlements?["get-task-allow"] == true,
+              let identifier = bundle.bundleIdentifier else {
+            log.record("无法请求调试器附加，签名中缺少可读的 get-task-allow")
+            return
+        }
+        var request = URLComponents()
+        request.scheme = "stikdebug"
+        request.host = "enable-jit"
+        request.queryItems = [
+            URLQueryItem(name: "bundle-id", value: identifier),
+            URLQueryItem(name: "pid", value: String(ProcessInfo.processInfo.processIdentifier))
+        ]
+
+        guard let url = request.url, UIApplication.shared.canOpenURL(url) else {
+            log.record("无法打开 StikDebug，请检查安装状态")
+            return
+        }
+        UIApplication.shared.open(url) { success in
+            Task { @MainActor in
+                log.record(success ? "已打开 StikDebug，等待调试器附加" : "StikDebug 打开失败")
+            }
+        }
+    }
+}
