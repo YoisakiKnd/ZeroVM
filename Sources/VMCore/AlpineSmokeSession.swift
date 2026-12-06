@@ -30,6 +30,32 @@ final class AlpineSmokeSession: ObservableObject {
         serial?.cancel()
     }
 
+    func startPrepared(library: URL, log: PhaseZeroLog) {
+        guard canStart else { return }
+
+        var locations = [(URL.documentsDirectory, "ZeroVM 文稿")]
+        if let home = ProcessInfo.processInfo.environment["LC_HOME_PATH"], home.hasPrefix("/") {
+            let documents = URL(fileURLWithPath: home, isDirectory: true)
+                .appendingPathComponent("Documents", isDirectory: true)
+            locations.append((documents, "LiveContainer 文稿"))
+        }
+
+        for (documents, label) in locations {
+            let folder = documents.appendingPathComponent("AlpineSmoke", isDirectory: true)
+            let hasBootFiles = ["Image", "initramfs.cpio.gz"].allSatisfy { name in
+                FileManager.default.isReadableFile(atPath: folder.appendingPathComponent(name).path)
+            }
+            if hasBootFiles {
+                log.record("Alpine 启动文件来自" + label)
+                start(folder: folder, library: library, log: log)
+                return
+            }
+        }
+
+        error = "找不到 AlpineSmoke 启动文件。请将 Image 和 initramfs.cpio.gz 放入文稿中的 AlpineSmoke，或手动选择文件夹。"
+        log.record("未找到可读取的 AlpineSmoke 启动文件")
+    }
+
     func start(folder: URL, library: URL, log: PhaseZeroLog) {
         guard canStart else { return }
 

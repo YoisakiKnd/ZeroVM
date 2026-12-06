@@ -16,8 +16,10 @@ struct AlpineSmokeView: View {
         VStack(alignment: .leading, spacing: 12) {
             LabeledContent("状态", value: session.status.rawValue)
             if session.canStart {
-                Button("选择 AlpineSmoke 文件夹并启动") { pickingFolder = true }
+                Button("启动 Alpine") { session.startPrepared(library: library, log: log) }
                     .buttonStyle(.borderedProminent)
+                Button("手动选择启动文件夹") { pickingFolder = true }
+                    .font(.footnote)
             }
             if let error = session.error {
                 Text(error).font(.footnote).foregroundStyle(.red)
