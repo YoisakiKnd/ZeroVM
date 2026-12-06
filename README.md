@@ -40,4 +40,10 @@ iOS IPA 将唯一的 QEMU dylib 封装为内嵌框架，由 App 显式加载。�
 
 将文件夹复制到 ZeroVM 或 LiveContainer 的文稿目录，然后在 TCTI 的启动测试页点击「启动持久 Alpine」。客户机把 256 MiB ext4 数据盘挂载到 `/mnt/data`，并将该目录设为 shell 的起始目录。将文件写到该目录，执行 `exit` 正常关机，重新打开 ZeroVM 启动持久 Alpine 后读取原文件。系统其余部分仍从临时根文件系统启动。
 
+## Alpine 持久系统盘试验
+
+使用相同的准备工具运行 `scripts/prepare-alpine-smoke.sh --system`，将生成的 `dist/AlpineSystem` 放到 ZeroVM 或 LiveContainer 的文稿目录，从 TCTI 启动测试页点击「启动 Alpine 系统盘」。首次启动时，客户机把 Alpine 根文件系统写入 512 MiB ext4 磁盘 `alpine-system.qcow2`。此后启动会复用同一根文件系统。重新生成引导文件时，脚本保留已有的系统盘。
+
+在串口中运行 `echo zerovm-system > /etc/zerovm-test.conf`，再运行 `exit` 并等待客户机关机。重新打开 ZeroVM 并启动同一系统盘，运行 `cat /etc/zerovm-test.conf`，应返回 `zerovm-system`。
+
 自研源码使用 GPL-2.0-or-later。上游库保留各自许可，见 `LICENSE` 和 IPA 内的 `Notices/`。

@@ -13,6 +13,28 @@ final class AlpineSmokeSession: ObservableObject {
         case stopped = "Alpine 已退出"
     }
 
+    enum BootMode: String {
+        case temporary = "AlpineSmoke"
+        case data = "AlpinePersistent"
+        case system = "AlpineSystem"
+
+        var diskName: String? {
+            switch self {
+            case .temporary: return nil
+            case .data: return "alpine-data.qcow2"
+            case .system: return "alpine-system.qcow2"
+            }
+        }
+
+        var storageDescription: String {
+            switch self {
+            case .temporary: return "临时根文件系统"
+            case .data: return "qcow2 持久数据盘"
+            case .system: return "qcow2 持久系统盘"
+            }
+        }
+    }
+
     @Published private(set) var status: Status = .idle
     @Published private(set) var output = ""
     @Published private(set) var error: String?
@@ -30,7 +52,7 @@ final class AlpineSmokeSession: ObservableObject {
         serial?.cancel()
     }
 
-    func startPrepared(library: URL, log: PhaseZeroLog, persistent: Bool = false) {
+    func startPrepared(library: URL, log: PhaseZeroLog, mode: BootMode = .temporary) {
         guard canStart else { return }
 
         var locations = [(URL.documentsDirectory, "ZeroVM 文稿")]
@@ -40,7 +62,7 @@ final class AlpineSmokeSession: ObservableObject {
             locations.append((documents, "LiveContainer 文稿"))
         }
 
-        let folderName = persistent ? "AlpinePersistent" : "AlpineSmoke"
+        let folderName = mode.rawValue
         for (documents, label) in locations {
             let folder = documents.appendingPathComponent(folderName, isDirectory: true)
             let hasBootFiles = ["Image", "initramfs.cpio.gz"].allSatisfy { name in
@@ -48,7 +70,7 @@ final class AlpineSmokeSession: ObservableObject {
             }
             if hasBootFiles {
                 log.record("Alpine 启动文件来自" + label)
-                start(folder: folder, library: library, log: log, persistent: persistent)
+                start(folder: folder, library: library, log: log, mode: mode)
                 return
             }
         }
@@ -57,7 +79,7 @@ final class AlpineSmokeSession: ObservableObject {
         log.record("未找到可读取的 \(folderName) 启动文件")
     }
 
-    func start(folder: URL, library: URL, log: PhaseZeroLog, persistent: Bool = false) {
+    func start(folder: URL, library: URL, log: PhaseZeroLog, mode: BootMode = .temporary) {
         guard canStart else { return }
 
         error = nil
@@ -87,11 +109,11 @@ final class AlpineSmokeSession: ObservableObject {
             }
 
             var diskOptions: String?
-            if persistent {
-                let disk = folder.appendingPathComponent("alpine-data.qcow2")
+            if let diskName = mode.diskName {
+                let disk = folder.appendingPathComponent(diskName)
                 guard FileManager.default.isWritableFile(atPath: disk.path),
                       try leadingBytes(in: disk, count: 4).elementsEqual([0x51, 0x46, 0x49, 0xfb]) else {
-                    error = "持久磁盘缺失、不可写或格式无效。请检查 AlpinePersistent/alpine-data.qcow2。"
+                    error = "持久磁盘缺失、不可写或格式无效。请检查 \(mode.rawValue)/\(diskName)。"
                     return
                 }
 
@@ -107,7 +129,8 @@ final class AlpineSmokeSession: ObservableObject {
             var detail = [CChar](repeating: 0, count: 2048)
             func launch(disk: UnsafePointer<CChar>?) -> Int32 {
                 detail.withUnsafeMutableBufferPointer {
-                    zerovm_start_alpine(library.path, kernel.path, initramfs.path, disk, $0.baseAddress, $0.count)
+                    zerovm_start_alpine(library.path, kernel.path, initramfs.path, disk,
+                                        mode == .system, $0.baseAddress, $0.count)
                 }
             }
 
@@ -133,8 +156,7 @@ final class AlpineSmokeSession: ObservableObject {
             serial = source
             keepScope = true
             source.resume()
-            let storage = persistent ? "qcow2 持久盘" : "临时根文件系统"
-            log.record("Alpine TCTI 启动，1 vCPU，256 MiB RAM，PL011 串口，\(storage)")
+            log.record("Alpine TCTI 启动，1 vCPU，256 MiB RAM，PL011 串口，\(mode.storageDescription)")
         } catch {
             self.error = "读取 Alpine 启动文件失败：\(error.localizedDescription)"
             log.record("读取 Alpine 启动文件失败 \(error.localizedDescription)")
@@ -196,6 +218,9 @@ final class AlpineSmokeSession: ObservableObject {
                 .replacingOccurrences(of: "\u{001B}[6n", with: "")
             if status == .booting && output.contains("ZeroVM Alpine shell is ready on ttyAMA0.") {
                 status = .shell
+                if output.contains("ZeroVM: persistent system root is mounted.") {
+                    log.record("Alpine 持久根文件系统已挂载")
+                }
                 log.record("Alpine 已启动 PL011 shell")
             }
             return

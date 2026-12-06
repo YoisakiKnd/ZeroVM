@@ -188,6 +188,7 @@ typedef struct {
     char *kernel;
     char *initramfs;
     char *disk_options;
+    bool system_disk;
     int serial_fd;
     int completion_fd;
 } AlpineBoot;
@@ -208,6 +209,12 @@ static void *run_alpine(void *context)
     char serial_option[64];
     snprintf(serial_option, sizeof(serial_option), "socket,id=pl011,fd=%d,server=off",
              boot->serial_fd);
+    char *cmdline = "console=ttyAMA0,115200 earlycon rdinit=/init";
+    if (boot->system_disk) {
+        cmdline = "console=ttyAMA0,115200 earlycon rdinit=/init zerovm.root=1";
+    } else if (boot->disk_options) {
+        cmdline = "console=ttyAMA0,115200 earlycon rdinit=/init zerovm.data=1";
+    }
     char *argv[] = {
         "qemu-system-aarch64",
         "-machine", "virt,gic-version=3,virtualization=off",
@@ -218,9 +225,7 @@ static void *run_alpine(void *context)
         "-nic", "none", "-monitor", "none", "-no-reboot",
         "-chardev", serial_option, "-serial", "chardev:pl011",
         "-kernel", boot->kernel, "-initrd", boot->initramfs,
-        "-append", boot->disk_options
-            ? "console=ttyAMA0,115200 earlycon rdinit=/init zerovm.data=1"
-            : "console=ttyAMA0,115200 earlycon rdinit=/init",
+        "-append", cmdline,
         NULL, NULL, NULL, NULL, NULL,
     };
 
@@ -246,7 +251,7 @@ static void *run_alpine(void *context)
 
 int zerovm_start_alpine(const char *library_path, const char *kernel_path,
                        const char *initramfs_path, const char *disk_options,
-                       char *error, size_t capacity)
+                       bool system_disk, char *error, size_t capacity)
 {
     static pthread_mutex_t start_lock = PTHREAD_MUTEX_INITIALIZER;
     static bool started;
@@ -276,6 +281,7 @@ int zerovm_start_alpine(const char *library_path, const char *kernel_path,
     boot->kernel = strdup(kernel_path);
     boot->initramfs = strdup(initramfs_path);
     boot->disk_options = disk_options ? strdup(disk_options) : NULL;
+    boot->system_disk = system_disk;
     if (!boot->kernel || !boot->initramfs || (disk_options && !boot->disk_options)) {
         failure = ENOMEM;
         goto done;
