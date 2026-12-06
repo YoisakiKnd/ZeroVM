@@ -15,12 +15,27 @@ struct ZeroVMApp: App {
 
 @MainActor
 private struct PhaseZeroView: View {
+    private enum SignatureState {
+        case pending
+        case signed([String: Bool])
+        case unreadable
+        case hosted
+
+        var environment: String {
+            switch self {
+            case .pending: return "等待检查"
+            case .hosted: return "容器宿主进程"
+            case .signed, .unreadable: return "独立 App"
+            }
+        }
+    }
+
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var log = PhaseZeroLog()
     @State private var available = "等待采样"
     @State private var footprint = "等待采样"
     @State private var debugger = "等待采样"
-    @State private var entitlements: [String: Bool]?
+    @State private var signature = SignatureState.pending
     @State private var qemuResult = "等待检查"
     @State private var canary = "等待检查"
     @State private var didStart = false
@@ -30,20 +45,30 @@ private struct PhaseZeroView: View {
     private let memoryEntitlement = "com.apple.developer.kernel.increased-memory-limit"
     private let bundle = Bundle.main
 
+    private var coreFlavor: String {
+        bundle.object(forInfoDictionaryKey: "ZeroVMCoreFlavor") as? String ?? "未知"
+    }
+
     var body: some View {
         NavigationStack {
             List {
                 Section("设备与签名") {
                     LabeledContent("iOS", value: UIDevice.current.systemVersion)
-                    LabeledContent("QEMU 风味", value: bundle.object(forInfoDictionaryKey: "ZeroVMCoreFlavor") as? String ?? "未知")
-                    LabeledContent("get-task-allow", value: entitlementStatus("get-task-allow"))
-                    LabeledContent("额外内存权限", value: entitlementStatus(memoryEntitlement))
-                    LabeledContent("调试器", value: debugger)
-                    if zerovm_in_livecontainer() {
-                        Text("LiveContainer 用户请在 StikDebug 中选择 Use LiveContainer’s Bundle ID。")
+                    LabeledContent("QEMU 风味", value: coreFlavor)
+                    LabeledContent("运行环境", value: signature.environment)
+                    LabeledContent("当前调试器", value: debugger)
+                    if case .hosted = signature {
+                        Text("当前进程的权限由容器宿主的签名决定。")
                             .font(.footnote)
+                        if zerovm_in_livecontainer() {
+                            Text("LiveContainer 用户请在 StikDebug 中选择 Use LiveContainer’s Bundle ID。")
+                                .font(.footnote)
+                        }
+                    } else {
+                        LabeledContent("get-task-allow", value: entitlementStatus("get-task-allow"))
+                        LabeledContent("额外内存权限", value: entitlementStatus(memoryEntitlement))
+                        Button("打开 StikDebug") { openDebugger() }
                     }
-                    Button("打开 StikDebug") { openDebugger() }
                 }
 
                 Section("实时内存") {
@@ -100,8 +125,12 @@ private struct PhaseZeroView: View {
     }
 
     private func entitlementStatus(_ key: String) -> String {
-        guard let entitlements else { return "签名 XML 不可读" }
-        return entitlements[key] == true ? "已签入" : "未签入"
+        switch signature {
+        case .pending: return "等待检查"
+        case .signed(let entitlements): return entitlements[key] == true ? "已签入" : "未签入"
+        case .unreadable: return "签名 XML 不可读"
+        case .hosted: return "由宿主签名决定"
+        }
     }
 
     private func sampleDevice() {
@@ -116,7 +145,7 @@ private struct PhaseZeroView: View {
         footprint = result == 0 ? formatter.string(fromByteCount: Int64(clamping: physicalBytes)) : "Mach \(result)"
 
         let observed = zerovm_debugger_attached()
-        let status = observed == 1 ? "已附加" : observed == 0 ? "等待附加" : "无法读取"
+        let status = observed == 1 ? "已附加" : observed == 0 ? "当前未附加" : "无法读取"
         if status != debugger {
             debugger = status
             log.record("调试器 \(status)")
@@ -129,7 +158,8 @@ private struct PhaseZeroView: View {
         copied = false
         defer { isChecking = false }
 
-        entitlements = readSignature()
+        signature = readSignature()
+        log.record("QEMU 风味 \(coreFlavor)，运行环境 \(signature.environment)")
         sampleDevice()
         log.record("get-task-allow \(entitlementStatus("get-task-allow"))，额外内存权限 \(entitlementStatus(memoryEntitlement))")
         log.record("可用内存 \(available)，物理占用 \(footprint)")
@@ -159,28 +189,39 @@ private struct PhaseZeroView: View {
         log.record(check.map { "QEMU 载入失败 \($0)" } ?? "QEMU 载入成功，3 个入口点已解析")
     }
 
-    private func readSignature() -> [String: Bool]? {
-        guard let url = bundle.executableURL else { return nil }
+    private func readSignature() -> SignatureState {
+        if zerovm_in_livecontainer() {
+            return .hosted
+        }
+
+        guard let url = bundle.executableURL else { return .unreadable }
         do {
             let image = try Data(contentsOf: url, options: .mappedIfSafe)
+            var isDylib = false
             let xml = image.withUnsafeBytes { buffer -> Data? in
                 var size = 0
                 guard let bytes = zerovm_entitlements_xml(
-                    buffer.bindMemory(to: UInt8.self).baseAddress, buffer.count, &size
+                    buffer.bindMemory(to: UInt8.self).baseAddress, buffer.count, &size, &isDylib
                 ) else { return nil }
                 return Data(bytes: bytes, count: size)
             }
-            guard let xml else { return nil }
+            if isDylib {
+                return .hosted
+            }
+
+            guard let xml else { return .unreadable }
             let plist = try PropertyListSerialization.propertyList(from: xml, format: nil)
-            return (plist as? [String: Any])?.compactMapValues { $0 as? Bool }
+            guard let values = plist as? [String: Any] else { return .unreadable }
+            return .signed(values.compactMapValues { $0 as? Bool })
         } catch {
             log.record("读取签名失败 \(error.localizedDescription)")
-            return nil
+            return .unreadable
         }
     }
 
     private func openDebugger() {
-        guard entitlements?["get-task-allow"] == true,
+        guard case let .signed(entitlements) = signature,
+              entitlements["get-task-allow"] == true,
               let identifier = bundle.bundleIdentifier else {
             log.record("无法请求调试器附加，签名中缺少可读的 get-task-allow")
             return

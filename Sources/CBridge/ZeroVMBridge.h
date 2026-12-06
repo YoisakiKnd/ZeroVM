@@ -12,9 +12,9 @@ int zerovm_physical_footprint(uint64_t *bytes);
 int zerovm_debugger_attached(void);
 bool zerovm_in_livecontainer(void);
 
-// Returns an XML slice borrowed from the supplied on-disk Mach-O image.
+// Returns a borrowed XML slice for a main executable and reports a dylib image separately.
 const uint8_t *zerovm_entitlements_xml(const uint8_t *image, size_t image_size,
-                                      size_t *xml_size);
+                                      size_t *xml_size, bool *is_dylib);
 int zerovm_signed_canary(void);
 bool zerovm_probe_qemu(const char *path, char *error, size_t capacity);
 

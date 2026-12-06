@@ -68,17 +68,23 @@ static const uint8_t *find_entitlements(const uint8_t *signature, size_t size,
 }
 
 const uint8_t *zerovm_entitlements_xml(const uint8_t *image, size_t image_size,
-                                       size_t *xml_size)
+                                      size_t *xml_size, bool *is_dylib)
 {
     *xml_size = 0;
+    *is_dylib = false;
     struct mach_header_64 header;
     if (!image || image_size < sizeof(header)) {
         return NULL;
     }
 
     memcpy(&header, image, sizeof(header));
-    if (header.magic != MH_MAGIC_64 || header.filetype != MH_EXECUTE ||
+    if (header.magic != MH_MAGIC_64 ||
         header.sizeofcmds > image_size - sizeof(header)) {
+        return NULL;
+    }
+
+    *is_dylib = header.filetype == MH_DYLIB;
+    if (header.filetype != MH_EXECUTE) {
         return NULL;
     }
 
