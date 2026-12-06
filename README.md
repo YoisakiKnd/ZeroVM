@@ -30,8 +30,14 @@ iOS IPA 将唯一的 QEMU dylib 封装为内嵌框架，由 App 显式加载。�
 
 运行 `scripts/prepare-alpine-smoke.sh` 可用 Alpine 3.23.8 官方 ARM64 源文件生成 `dist/AlpineSmoke`。脚本校验内核和最小根文件系统的 SHA-256。将生成的文件夹放到 iPhone 的「文件」里。
 
-用 `tcti` 风味打开 ZeroVM，进入「Alpine 串口启动测试」并点击「启动 Alpine」。ZeroVM 会读取自身文稿或 LiveContainer 文稿中的 `AlpineSmoke`，也可以点「手动选择启动文件夹」。QEMU 以单核和 256 MiB RAM 启动，内核与临时根文件系统从内存运行。看到 PL011 shell 后可输入 `uname -m`，预期返回 `aarch64`。执行 `exit` 后客户机关机。
+用 `tcti` 风味打开 ZeroVM，进入「Alpine 串口启动测试」并点击「启动临时 Alpine」。ZeroVM 会读取自身文稿或 LiveContainer 文稿中的 `AlpineSmoke`，也可以点「手动选择启动文件夹」。QEMU 以单核和 256 MiB RAM 启动，内核与临时根文件系统从内存运行。看到 PL011 shell 后可输入 `uname -m`，预期返回 `aarch64`。执行 `exit` 后客户机关机。
 
 本试验的文件变更只存在于客机内存中。再次启动客户机需要重新启动 ZeroVM。
+
+## Alpine 持久磁盘试验
+
+在 Mac 或 Linux 上准备 `mke2fs`、`qemu-img` 和 `unsquashfs`，运行 `scripts/prepare-alpine-smoke.sh --persistent` 生成 `dist/AlpinePersistent`。三个工具只在准备启动文件时使用。脚本保留已有的 `alpine-data.qcow2`。
+
+将文件夹复制到 ZeroVM 或 LiveContainer 的文稿目录，然后在 TCTI 的启动测试页点击「启动持久 Alpine」。客户机把 256 MiB ext4 数据盘挂载到 `/mnt/data`，并将该目录设为 shell 的起始目录。将文件写到该目录，执行 `exit` 正常关机，重新打开 ZeroVM 启动持久 Alpine 后读取原文件。系统其余部分仍从临时根文件系统启动。
 
 自研源码使用 GPL-2.0-or-later。上游库保留各自许可，见 `LICENSE` 和 IPA 内的 `Notices/`。

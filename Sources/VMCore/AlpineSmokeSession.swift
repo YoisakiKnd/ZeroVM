@@ -30,7 +30,7 @@ final class AlpineSmokeSession: ObservableObject {
         serial?.cancel()
     }
 
-    func startPrepared(library: URL, log: PhaseZeroLog) {
+    func startPrepared(library: URL, log: PhaseZeroLog, persistent: Bool = false) {
         guard canStart else { return }
 
         var locations = [(URL.documentsDirectory, "ZeroVM 文稿")]
@@ -40,23 +40,24 @@ final class AlpineSmokeSession: ObservableObject {
             locations.append((documents, "LiveContainer 文稿"))
         }
 
+        let folderName = persistent ? "AlpinePersistent" : "AlpineSmoke"
         for (documents, label) in locations {
-            let folder = documents.appendingPathComponent("AlpineSmoke", isDirectory: true)
+            let folder = documents.appendingPathComponent(folderName, isDirectory: true)
             let hasBootFiles = ["Image", "initramfs.cpio.gz"].allSatisfy { name in
                 FileManager.default.isReadableFile(atPath: folder.appendingPathComponent(name).path)
             }
             if hasBootFiles {
                 log.record("Alpine 启动文件来自" + label)
-                start(folder: folder, library: library, log: log)
+                start(folder: folder, library: library, log: log, persistent: persistent)
                 return
             }
         }
 
-        error = "找不到 AlpineSmoke 启动文件。请将 Image 和 initramfs.cpio.gz 放入文稿中的 AlpineSmoke，或手动选择文件夹。"
-        log.record("未找到可读取的 AlpineSmoke 启动文件")
+        error = "文稿中找不到 \(folderName) 启动文件。"
+        log.record("未找到可读取的 \(folderName) 启动文件")
     }
 
-    func start(folder: URL, library: URL, log: PhaseZeroLog) {
+    func start(folder: URL, library: URL, log: PhaseZeroLog, persistent: Bool = false) {
         guard canStart else { return }
 
         error = nil
@@ -75,7 +76,7 @@ final class AlpineSmokeSession: ObservableObject {
             let gzip = try leadingBytes(in: initramfs, count: 2)
             guard header.count == 64, header[56..<60].elementsEqual([0x41, 0x52, 0x4d, 0x64]),
                   gzip.elementsEqual([0x1f, 0x8b]) else {
-                error = "请选择包含 ARM64 Image 和 initramfs.cpio.gz 的 AlpineSmoke 文件夹。"
+                error = "启动文件夹需要包含 ARM64 Image 和 initramfs.cpio.gz。"
                 return
             }
 
@@ -85,10 +86,32 @@ final class AlpineSmokeSession: ObservableObject {
                 return
             }
 
-            var detail = [CChar](repeating: 0, count: 2048)
-            let fd = detail.withUnsafeMutableBufferPointer {
-                zerovm_start_alpine(library.path, kernel.path, initramfs.path, $0.baseAddress, $0.count)
+            var diskOptions: String?
+            if persistent {
+                let disk = folder.appendingPathComponent("alpine-data.qcow2")
+                guard FileManager.default.isWritableFile(atPath: disk.path),
+                      try leadingBytes(in: disk, count: 4).elementsEqual([0x51, 0x46, 0x49, 0xfb]) else {
+                    error = "持久磁盘缺失、不可写或格式无效。请检查 AlpinePersistent/alpine-data.qcow2。"
+                    return
+                }
+
+                let node: [String: Any] = [
+                    "driver": "qcow2", "node-name": "alpine-data",
+                    "file": ["driver": "file", "filename": disk.path],
+                    "backing": NSNull()
+                ]
+                let encoded = try JSONSerialization.data(withJSONObject: node)
+                diskOptions = String(decoding: encoded, as: UTF8.self)
             }
+
+            var detail = [CChar](repeating: 0, count: 2048)
+            func launch(disk: UnsafePointer<CChar>?) -> Int32 {
+                detail.withUnsafeMutableBufferPointer {
+                    zerovm_start_alpine(library.path, kernel.path, initramfs.path, disk, $0.baseAddress, $0.count)
+                }
+            }
+
+            let fd = diskOptions.map { $0.withCString { launch(disk: $0) } } ?? launch(disk: nil)
             guard fd >= 0 else {
                 error = String(cString: detail)
                 log.record("Alpine 启动失败 \(String(cString: detail))")
@@ -110,7 +133,8 @@ final class AlpineSmokeSession: ObservableObject {
             serial = source
             keepScope = true
             source.resume()
-            log.record("Alpine TCTI 启动，1 vCPU，256 MiB RAM，PL011 串口")
+            let storage = persistent ? "qcow2 持久盘" : "临时根文件系统"
+            log.record("Alpine TCTI 启动，1 vCPU，256 MiB RAM，PL011 串口，\(storage)")
         } catch {
             self.error = "读取 Alpine 启动文件失败：\(error.localizedDescription)"
             log.record("读取 Alpine 启动文件失败 \(error.localizedDescription)")

@@ -187,6 +187,7 @@ typedef struct {
     QEMUEntries entries;
     char *kernel;
     char *initramfs;
+    char *disk_options;
     int serial_fd;
     int completion_fd;
 } AlpineBoot;
@@ -195,6 +196,7 @@ static void free_boot(AlpineBoot *boot)
 {
     free(boot->kernel);
     free(boot->initramfs);
+    free(boot->disk_options);
     free(boot);
 }
 
@@ -216,11 +218,19 @@ static void *run_alpine(void *context)
         "-nic", "none", "-monitor", "none", "-no-reboot",
         "-chardev", serial_option, "-serial", "chardev:pl011",
         "-kernel", boot->kernel, "-initrd", boot->initramfs,
-        "-append", "console=ttyAMA0,115200 earlycon rdinit=/init",
-        NULL,
+        "-append", boot->disk_options
+            ? "console=ttyAMA0,115200 earlycon rdinit=/init zerovm.data=1"
+            : "console=ttyAMA0,115200 earlycon rdinit=/init",
+        NULL, NULL, NULL, NULL, NULL,
     };
 
-    const int argc = (int)(sizeof(argv) / sizeof(argv[0])) - 1;
+    int argc = (int)(sizeof(argv) / sizeof(argv[0])) - 5;
+    if (boot->disk_options) {
+        argv[argc++] = "-blockdev";
+        argv[argc++] = boot->disk_options;
+        argv[argc++] = "-device";
+        argv[argc++] = "virtio-blk-pci,drive=alpine-data";
+    }
     boot->entries.initialize(argc, argv);
     int status = boot->entries.main_loop();
     boot->entries.cleanup(status);
@@ -235,7 +245,8 @@ static void *run_alpine(void *context)
 }
 
 int zerovm_start_alpine(const char *library_path, const char *kernel_path,
-                       const char *initramfs_path, char *error, size_t capacity)
+                       const char *initramfs_path, const char *disk_options,
+                       char *error, size_t capacity)
 {
     static pthread_mutex_t start_lock = PTHREAD_MUTEX_INITIALIZER;
     static bool started;
@@ -264,7 +275,8 @@ int zerovm_start_alpine(const char *library_path, const char *kernel_path,
 
     boot->kernel = strdup(kernel_path);
     boot->initramfs = strdup(initramfs_path);
-    if (!boot->kernel || !boot->initramfs) {
+    boot->disk_options = disk_options ? strdup(disk_options) : NULL;
+    if (!boot->kernel || !boot->initramfs || (disk_options && !boot->disk_options)) {
         failure = ENOMEM;
         goto done;
     }

@@ -4,7 +4,16 @@ set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cache="$root/.build/alpine-smoke"
-destination="${1:-$root/dist/AlpineSmoke}"
+variant=AlpineSmoke
+if [[ "${1:-}" == --persistent ]]; then
+    variant=AlpinePersistent
+    shift
+fi
+if (( $# > 1 )); then
+    echo "Usage: $0 [--persistent] [destination]" >&2
+    exit 2
+fi
+destination="${1:-$root/dist/$variant}"
 version=3.23.8
 release=https://dl-cdn.alpinelinux.org/alpine/v3.23/releases/aarch64
 minirootfs="alpine-minirootfs-$version-aarch64.tar.gz"
@@ -28,6 +37,39 @@ fetch "vmlinuz-virt-$version" "$release/netboot-$version/vmlinuz-virt" 4ac63d06e
 
 mkdir "$work/root"
 tar -xzf "$cache/$minirootfs" --no-same-owner -C "$work/root"
+if [[ "$variant" == AlpinePersistent ]]; then
+    module_image="modloop-virt-$version"
+    fetch "$module_image" "$release/netboot-$version/modloop-virt" d41a3c90afb392b538ddb76eadbb26b168bd0c7400d5ff05b7c5e042d0ecd954
+    kernel_modules=modules/6.18.60-0-virt
+    module_files=(
+        kernel/drivers/block/virtio_blk.ko
+        kernel/fs/ext4/ext4.ko
+        kernel/fs/jbd2/jbd2.ko
+        kernel/fs/mbcache.ko
+        kernel/lib/crc/crc16.ko
+    )
+    extracted=("$kernel_modules/modules.dep")
+    for module in "${module_files[@]}"; do
+        extracted+=("$kernel_modules/$module")
+    done
+    "${UNSQUASHFS:-unsquashfs}" -no-progress -d "$work/module-image" \
+        "$cache/$module_image" "${extracted[@]}"
+    for module in "${module_files[@]}"; do
+        test -s "$work/module-image/$kernel_modules/$module"
+    done
+    mv "$work/module-image/modules" "$work/root/lib/modules"
+
+    disk="$destination/alpine-data.qcow2"
+    if [[ ! -e "$disk" ]]; then
+        truncate -s 256M "$work/data.raw"
+        "${MKE2FS:-mke2fs}" -q -F -t ext4 -L zerovm-data \
+            -E lazy_itable_init=0,lazy_journal_init=0 "$work/data.raw"
+        "${QEMU_IMG:-qemu-img}" convert -f raw -O qcow2 "$work/data.raw" "$work/alpine-data.qcow2"
+        "${QEMU_IMG:-qemu-img}" check -f qcow2 "$work/alpine-data.qcow2"
+        mv -n "$work/alpine-data.qcow2" "$disk"
+    fi
+fi
+
 install -m 0755 "$root/scripts/alpine-smoke-init.sh" "$work/root/init"
 COPYFILE_DISABLE=1 bsdtar --format=newc --uid 0 --gid 0 -czf "$work/initramfs.cpio.gz" -C "$work/root" .
 
