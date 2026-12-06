@@ -59,7 +59,10 @@ struct AlpineSmokeView: View {
             }
             .disabled(!session.canSend)
 
-            if session.status == .shell {
+            if session.canShutDown {
+                Button("关闭 Alpine") { session.requestShutdown(log: log) }
+                    .buttonStyle(.bordered)
+            } else if session.status == .shell {
                 Text("输入 exit 可退出 shell 并关闭客户机。").font(.footnote)
             }
         }

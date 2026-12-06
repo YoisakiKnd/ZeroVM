@@ -10,6 +10,7 @@ final class AlpineSmokeSession: ObservableObject {
         case idle = "等待启动"
         case booting = "Alpine 正在启动"
         case shell = "Alpine 串口已就绪"
+        case stopping = "Alpine 正在关机"
         case stopped = "Alpine 已退出"
     }
 
@@ -53,14 +54,17 @@ final class AlpineSmokeSession: ObservableObject {
     @Published private(set) var output = ""
     @Published private(set) var error: String?
     @Published private(set) var sending = false
+    @Published private(set) var powerReady = false
 
     private static let outputLimit = 64 * 1024
     private var serial: DispatchSourceRead?
     private var serialFD: Int32 = -1
+    private var powerFD: Int32 = -1
     private var bytes = Data()
 
     var canStart: Bool { status == .idle }
     var canSend: Bool { status == .shell && !sending }
+    var canShutDown: Bool { status == .shell && powerReady }
 
     deinit {
         serial?.cancel()
@@ -140,12 +144,14 @@ final class AlpineSmokeSession: ObservableObject {
                 diskOptions = String(decoding: encoded, as: UTF8.self)
             }
 
+            var pendingPowerFD: Int32 = -1
             var detail = [CChar](repeating: 0, count: 2048)
             func launch(disk: UnsafePointer<CChar>?) -> Int32 {
                 detail.withUnsafeMutableBufferPointer {
                     zerovm_start_alpine(library.path, kernel.path, initramfs.path, disk,
                                         mode == .system || mode == .systemNetwork,
-                                        mode == .systemNetwork, $0.baseAddress, $0.count)
+                                        mode == .systemNetwork, &pendingPowerFD,
+                                        $0.baseAddress, $0.count)
                 }
             }
 
@@ -156,7 +162,9 @@ final class AlpineSmokeSession: ObservableObject {
                 return
             }
 
+            let power = pendingPowerFD
             serialFD = fd
+            powerFD = power
             status = .booting
             let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: .main)
             source.setEventHandler { [weak self] in
@@ -164,6 +172,9 @@ final class AlpineSmokeSession: ObservableObject {
             }
             source.setCancelHandler {
                 Darwin.close(fd)
+                if power >= 0 {
+                    Darwin.close(power)
+                }
                 if scoped {
                     folder.stopAccessingSecurityScopedResource()
                 }
@@ -210,6 +221,19 @@ final class AlpineSmokeSession: ObservableObject {
         }
     }
 
+    func requestShutdown(log: PhaseZeroLog) {
+        guard canShutDown else { return }
+
+        var request = UInt8(ascii: "P")
+        guard Darwin.send(powerFD, &request, 1, MSG_DONTWAIT) == 1 else {
+            error = "发送关机请求失败（\(errno)）。"
+            return
+        }
+        error = nil
+        status = .stopping
+        log.record("已发送 Alpine 关机请求")
+    }
+
     private func leadingBytes(in url: URL, count: Int) throws -> Data {
         let file = try FileHandle(forReadingFrom: url)
         defer { try? file.close() }
@@ -232,6 +256,7 @@ final class AlpineSmokeSession: ObservableObject {
                 .replacingOccurrences(of: "\r\n", with: "\n")
                 .replacingOccurrences(of: "\u{001B}[6n", with: "")
             if status == .booting && output.contains("ZeroVM Alpine shell is ready on ttyAMA0.") {
+                powerReady = powerFD >= 0 && output.contains("ZeroVM: power control is ready.")
                 status = .shell
                 if output.contains("ZeroVM: persistent system root is mounted.") {
                     log.record("Alpine 持久根文件系统已挂载")
@@ -243,6 +268,9 @@ final class AlpineSmokeSession: ObservableObject {
                 }
                 log.record("Alpine 已启动 PL011 shell")
             }
+            if status == .shell && output.contains("ZeroVM: shutting down Alpine.") {
+                status = .stopping
+            }
             return
         }
 
@@ -251,7 +279,12 @@ final class AlpineSmokeSession: ObservableObject {
             guard code != EINTR, code != EAGAIN, code != EWOULDBLOCK else { return }
             error = "串口读取失败（\(code)）。"
         }
+        if status == .stopping && !output.contains("ZeroVM: system disk remounted read-only.") {
+            error = "串口已断开，未收到系统盘同步完成的确认。"
+        }
         serialFD = -1
+        powerFD = -1
+        powerReady = false
         serial?.cancel()
         serial = nil
         status = .stopped

@@ -52,4 +52,8 @@ iOS IPA 将唯一的 QEMU dylib 封装为内嵌框架，由 App 显式加载。�
 
 在 TCTI 启动测试页点「启动 Alpine 系统盘并联网」。QEMU 为 VirtIO 网卡提供 IPv4 用户态 NAT，Alpine 使用 DHCP 配置地址、默认路由和 DNS。看到串口显示 `IPv4 DHCP lease configured.` 后，运行 `wget -q -O /dev/null https://example.com/ && echo HTTPS-OK` 验证 DNS 和出站 HTTPS。
 
+## 从应用内关闭 Alpine
+
+使用当前脚本生成系统盘引导文件后，系统盘启动页会在串口就绪时显示「关闭 Alpine」。点击后，客户机结束运行中的命令，刷新系统盘，以只读方式重新挂载根文件系统，然后关机。等状态显示「Alpine 已退出」再关闭应用。串口命令 `exit` 也可正常关机。
+
 自研源码使用 GPL-2.0-or-later。上游库保留各自许可，见 `LICENSE` 和 IPA 内的 `Notices/`。

@@ -191,6 +191,7 @@ typedef struct {
     bool system_disk;
     bool network;
     int serial_fd;
+    int power_fd;
     int completion_fd;
 } AlpineBoot;
 
@@ -218,7 +219,8 @@ static void *run_alpine(void *context)
     } else if (boot->disk_options) {
         cmdline = "console=ttyAMA0,115200 earlycon rdinit=/init zerovm.data=1";
     }
-    char *argv[] = {
+    char power_option[64];
+    char *argv[48] = {
         "qemu-system-aarch64",
         "-machine", "virt,gic-version=3,virtualization=off",
         "-cpu", "max,pauth-impdef=on,sve=off,sme=off",
@@ -230,12 +232,19 @@ static void *run_alpine(void *context)
         "-chardev", serial_option, "-serial", "chardev:pl011",
         "-kernel", boot->kernel, "-initrd", boot->initramfs,
         "-append", cmdline,
-        NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
     };
 
     int argc = 0;
     while (argv[argc]) {
         ++argc;
+    }
+    if (boot->power_fd >= 0) {
+        snprintf(power_option, sizeof(power_option), "socket,id=power,fd=%d,server=off",
+                 boot->power_fd);
+        argv[argc++] = "-chardev";
+        argv[argc++] = power_option;
+        argv[argc++] = "-serial";
+        argv[argc++] = "chardev:power";
     }
     if (boot->disk_options) {
         argv[argc++] = "-blockdev";
@@ -263,13 +272,23 @@ static void *run_alpine(void *context)
     return NULL;
 }
 
+static bool configure_alpine_socket(int fd)
+{
+    const int no_sigpipe = 1;
+    const struct timeval send_timeout = { .tv_sec = 1 };
+    return setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &no_sigpipe, sizeof(no_sigpipe)) == 0 &&
+           setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &send_timeout, sizeof(send_timeout)) == 0;
+}
+
 int zerovm_start_alpine(const char *library_path, const char *kernel_path,
                        const char *initramfs_path, const char *disk_options,
-                       bool system_disk, bool network, char *error, size_t capacity)
+                       bool system_disk, bool network, int *power_control_fd,
+                       char *error, size_t capacity)
 {
     static pthread_mutex_t start_lock = PTHREAD_MUTEX_INITIALIZER;
     static bool started;
     int sockets[2] = { -1, -1 };
+    int power_sockets[2] = { -1, -1 };
     int completion_fd = -1;
     int serial_fd = -1;
     AlpineBoot *boot = NULL;
@@ -277,6 +296,9 @@ int zerovm_start_alpine(const char *library_path, const char *kernel_path,
     bool attributes_ready = false;
     int failure = 0;
 
+    if (power_control_fd) {
+        *power_control_fd = -1;
+    }
     if ((system_disk && !disk_options) || (network && !system_disk)) {
         snprintf(error, capacity, "Alpine system disk options are required");
         return -1;
@@ -312,15 +334,18 @@ int zerovm_start_alpine(const char *library_path, const char *kernel_path,
         goto done;
     }
     completion_fd = dup(sockets[1]);
-    int no_sigpipe = 1;
-    struct timeval send_timeout = { .tv_sec = 1 };
-    if (completion_fd < 0 ||
-        setsockopt(sockets[0], SOL_SOCKET, SO_NOSIGPIPE, &no_sigpipe, sizeof(no_sigpipe)) != 0 ||
-        setsockopt(sockets[0], SOL_SOCKET, SO_SNDTIMEO, &send_timeout, sizeof(send_timeout)) != 0) {
+    if (completion_fd < 0 || !configure_alpine_socket(sockets[0])) {
+        failure = errno;
+        goto done;
+    }
+    if (system_disk && power_control_fd &&
+        (socketpair(AF_UNIX, SOCK_STREAM, 0, power_sockets) != 0 ||
+         !configure_alpine_socket(power_sockets[0]))) {
         failure = errno;
         goto done;
     }
     boot->serial_fd = sockets[1];
+    boot->power_fd = power_sockets[1];
     boot->completion_fd = completion_fd;
 
     failure = pthread_attr_init(&attributes);
@@ -342,6 +367,9 @@ int zerovm_start_alpine(const char *library_path, const char *kernel_path,
     if (failure == 0) {
         started = true;
         serial_fd = sockets[0];
+        if (power_control_fd) {
+            *power_control_fd = power_sockets[0];
+        }
     }
 
 done:
@@ -354,6 +382,8 @@ done:
         }
         if (sockets[0] >= 0) close(sockets[0]);
         if (sockets[1] >= 0) close(sockets[1]);
+        if (power_sockets[0] >= 0) close(power_sockets[0]);
+        if (power_sockets[1] >= 0) close(power_sockets[1]);
         if (completion_fd >= 0) close(completion_fd);
         if (boot) free_boot(boot);
     }
