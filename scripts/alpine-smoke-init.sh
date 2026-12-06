@@ -25,17 +25,26 @@ start_system() {
             sync && mv "$seed" "$rootfs" && sync || return 1
     fi
 
-    test -x "$rootfs/usr/local/sbin/zerovm-system-init" &&
+    if [ "${1:-}" = network ] && ! (modprobe virtio_net && modprobe af_packet); then
+        printf 'ZeroVM: Required network modules could not be loaded.\n'
+    fi
+    test -x "$rootfs/bin/sh" &&
         mount --bind "$rootfs" "$newroot" &&
+        mount -t tmpfs -o mode=0755,nosuid,nodev tmpfs "$newroot/run" &&
+        cp /usr/local/sbin/zerovm-system-init "$newroot/run/zerovm-system-init" &&
         mount --move /proc "$newroot/proc" &&
         mount --move /sys "$newroot/sys" &&
         mount --move /dev "$newroot/dev" || return 1
-    exec /bin/busybox switch_root "$newroot" /usr/local/sbin/zerovm-system-init
+    exec /bin/busybox switch_root "$newroot" /run/zerovm-system-init "$@"
 }
 
-case " $(cat /proc/cmdline) " in
+cmdline=" $(cat /proc/cmdline) "
+case "$cmdline" in
     *" zerovm.root=1 "*)
-        start_system
+        case "$cmdline" in
+            *" zerovm.network=1 "*) start_system network ;;
+            *) start_system ;;
+        esac
         printf '\nZeroVM: persistent system root could not be started.\n'
         poweroff -f
         while :; do sleep 1; done

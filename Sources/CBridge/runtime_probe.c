@@ -189,6 +189,7 @@ typedef struct {
     char *initramfs;
     char *disk_options;
     bool system_disk;
+    bool network;
     int serial_fd;
     int completion_fd;
 } AlpineBoot;
@@ -210,7 +211,9 @@ static void *run_alpine(void *context)
     snprintf(serial_option, sizeof(serial_option), "socket,id=pl011,fd=%d,server=off",
              boot->serial_fd);
     char *cmdline = "console=ttyAMA0,115200 earlycon rdinit=/init";
-    if (boot->system_disk) {
+    if (boot->network) {
+        cmdline = "console=ttyAMA0,115200 earlycon rdinit=/init zerovm.root=1 zerovm.network=1";
+    } else if (boot->system_disk) {
         cmdline = "console=ttyAMA0,115200 earlycon rdinit=/init zerovm.root=1";
     } else if (boot->disk_options) {
         cmdline = "console=ttyAMA0,115200 earlycon rdinit=/init zerovm.data=1";
@@ -222,19 +225,30 @@ static void *run_alpine(void *context)
         "-accel", "tcg,thread=single,tb-size=64,split-wx=off",
         "-smp", "1", "-m", "256M",
         "-nodefaults", "-display", "none", "-audio", "none",
-        "-nic", "none", "-monitor", "none", "-no-reboot",
+        "-nic", "none",
+        "-monitor", "none", "-no-reboot",
         "-chardev", serial_option, "-serial", "chardev:pl011",
         "-kernel", boot->kernel, "-initrd", boot->initramfs,
         "-append", cmdline,
-        NULL, NULL, NULL, NULL, NULL,
+        NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
     };
 
-    int argc = (int)(sizeof(argv) / sizeof(argv[0])) - 5;
+    int argc = 0;
+    while (argv[argc]) {
+        ++argc;
+    }
     if (boot->disk_options) {
         argv[argc++] = "-blockdev";
         argv[argc++] = boot->disk_options;
         argv[argc++] = "-device";
         argv[argc++] = "virtio-blk-pci,drive=alpine-data";
+    }
+    if (boot->network) {
+        argv[argc++] = "-netdev";
+        argv[argc++] = "user,id=alpine-net,ipv6=off";
+        argv[argc++] = "-device";
+        // The direct Linux boot does not use a PCI network boot ROM.
+        argv[argc++] = "virtio-net-pci,netdev=alpine-net,romfile=";
     }
     boot->entries.initialize(argc, argv);
     int status = boot->entries.main_loop();
@@ -251,7 +265,7 @@ static void *run_alpine(void *context)
 
 int zerovm_start_alpine(const char *library_path, const char *kernel_path,
                        const char *initramfs_path, const char *disk_options,
-                       bool system_disk, char *error, size_t capacity)
+                       bool system_disk, bool network, char *error, size_t capacity)
 {
     static pthread_mutex_t start_lock = PTHREAD_MUTEX_INITIALIZER;
     static bool started;
@@ -262,6 +276,11 @@ int zerovm_start_alpine(const char *library_path, const char *kernel_path,
     pthread_attr_t attributes;
     bool attributes_ready = false;
     int failure = 0;
+
+    if ((system_disk && !disk_options) || (network && !system_disk)) {
+        snprintf(error, capacity, "Alpine system disk options are required");
+        return -1;
+    }
 
     pthread_mutex_lock(&start_lock);
     if (started) {
@@ -282,6 +301,7 @@ int zerovm_start_alpine(const char *library_path, const char *kernel_path,
     boot->initramfs = strdup(initramfs_path);
     boot->disk_options = disk_options ? strdup(disk_options) : NULL;
     boot->system_disk = system_disk;
+    boot->network = network;
     if (!boot->kernel || !boot->initramfs || (disk_options && !boot->disk_options)) {
         failure = ENOMEM;
         goto done;

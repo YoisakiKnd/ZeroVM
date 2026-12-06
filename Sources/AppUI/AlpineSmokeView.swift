@@ -16,10 +16,13 @@ struct AlpineSmokeView: View {
         VStack(alignment: .leading, spacing: 12) {
             LabeledContent("状态", value: session.status.rawValue)
             if session.canStart {
+                Button("启动 Alpine 系统盘并联网") {
+                    session.startPrepared(library: library, log: log, mode: .systemNetwork)
+                }
+                .buttonStyle(.borderedProminent)
                 Button("启动 Alpine 系统盘") {
                     session.startPrepared(library: library, log: log, mode: .system)
                 }
-                .buttonStyle(.borderedProminent)
                 Button("启动持久 Alpine") {
                     session.startPrepared(library: library, log: log, mode: .data)
                 }

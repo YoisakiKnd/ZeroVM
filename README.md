@@ -46,4 +46,10 @@ iOS IPA 将唯一的 QEMU dylib 封装为内嵌框架，由 App 显式加载。�
 
 在串口中运行 `echo zerovm-system > /etc/zerovm-test.conf`，再运行 `exit` 并等待客户机关机。重新打开 ZeroVM 并启动同一系统盘，运行 `cat /etc/zerovm-test.conf`，应返回 `zerovm-system`。
 
+## Alpine 客户机联网试验
+
+运行 `scripts/prepare-alpine-smoke.sh --system-network`，把生成的 `initramfs-network.cpio.gz` 加到 iPhone 上的 `AlpineSystem`。首次准备该文件夹时同时复制 `Image` 和 `alpine-system.qcow2`。两个系统盘启动入口共用同一 qcow2 磁盘。
+
+在 TCTI 启动测试页点「启动 Alpine 系统盘并联网」。QEMU 为 VirtIO 网卡提供 IPv4 用户态 NAT，Alpine 使用 DHCP 配置地址、默认路由和 DNS。看到串口显示 `IPv4 DHCP lease configured.` 后，运行 `wget -q -O /dev/null https://example.com/ && echo HTTPS-OK` 验证 DNS 和出站 HTTPS。
+
 自研源码使用 GPL-2.0-or-later。上游库保留各自许可，见 `LICENSE` 和 IPA 内的 `Notices/`。

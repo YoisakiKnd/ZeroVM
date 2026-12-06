@@ -13,16 +13,29 @@ final class AlpineSmokeSession: ObservableObject {
         case stopped = "Alpine 已退出"
     }
 
-    enum BootMode: String {
-        case temporary = "AlpineSmoke"
-        case data = "AlpinePersistent"
-        case system = "AlpineSystem"
+    enum BootMode {
+        case temporary
+        case data
+        case system
+        case systemNetwork
+
+        var folderName: String {
+            switch self {
+            case .temporary: return "AlpineSmoke"
+            case .data: return "AlpinePersistent"
+            case .system, .systemNetwork: return "AlpineSystem"
+            }
+        }
+
+        var initramfsName: String {
+            self == .systemNetwork ? "initramfs-network.cpio.gz" : "initramfs.cpio.gz"
+        }
 
         var diskName: String? {
             switch self {
             case .temporary: return nil
             case .data: return "alpine-data.qcow2"
-            case .system: return "alpine-system.qcow2"
+            case .system, .systemNetwork: return "alpine-system.qcow2"
             }
         }
 
@@ -31,6 +44,7 @@ final class AlpineSmokeSession: ObservableObject {
             case .temporary: return "临时根文件系统"
             case .data: return "qcow2 持久数据盘"
             case .system: return "qcow2 持久系统盘"
+            case .systemNetwork: return "qcow2 持久系统盘，VirtIO IPv4 网络"
             }
         }
     }
@@ -62,10 +76,10 @@ final class AlpineSmokeSession: ObservableObject {
             locations.append((documents, "LiveContainer 文稿"))
         }
 
-        let folderName = mode.rawValue
+        let folderName = mode.folderName
         for (documents, label) in locations {
             let folder = documents.appendingPathComponent(folderName, isDirectory: true)
-            let hasBootFiles = ["Image", "initramfs.cpio.gz"].allSatisfy { name in
+            let hasBootFiles = ["Image", mode.initramfsName].allSatisfy { name in
                 FileManager.default.isReadableFile(atPath: folder.appendingPathComponent(name).path)
             }
             if hasBootFiles {
@@ -75,7 +89,7 @@ final class AlpineSmokeSession: ObservableObject {
             }
         }
 
-        error = "文稿中找不到 \(folderName) 启动文件。"
+        error = "文稿中的 \(folderName) 需要包含 Image 和 \(mode.initramfsName)。"
         log.record("未找到可读取的 \(folderName) 启动文件")
     }
 
@@ -93,12 +107,12 @@ final class AlpineSmokeSession: ObservableObject {
 
         do {
             let kernel = folder.appendingPathComponent("Image")
-            let initramfs = folder.appendingPathComponent("initramfs.cpio.gz")
+            let initramfs = folder.appendingPathComponent(mode.initramfsName)
             let header = try leadingBytes(in: kernel, count: 64)
             let gzip = try leadingBytes(in: initramfs, count: 2)
             guard header.count == 64, header[56..<60].elementsEqual([0x41, 0x52, 0x4d, 0x64]),
                   gzip.elementsEqual([0x1f, 0x8b]) else {
-                error = "启动文件夹需要包含 ARM64 Image 和 initramfs.cpio.gz。"
+                error = "启动文件夹需要包含 ARM64 Image 和 \(mode.initramfsName)。"
                 return
             }
 
@@ -113,7 +127,7 @@ final class AlpineSmokeSession: ObservableObject {
                 let disk = folder.appendingPathComponent(diskName)
                 guard FileManager.default.isWritableFile(atPath: disk.path),
                       try leadingBytes(in: disk, count: 4).elementsEqual([0x51, 0x46, 0x49, 0xfb]) else {
-                    error = "持久磁盘缺失、不可写或格式无效。请检查 \(mode.rawValue)/\(diskName)。"
+                    error = "持久磁盘缺失、不可写或格式无效。请检查 \(mode.folderName)/\(diskName)。"
                     return
                 }
 
@@ -130,7 +144,8 @@ final class AlpineSmokeSession: ObservableObject {
             func launch(disk: UnsafePointer<CChar>?) -> Int32 {
                 detail.withUnsafeMutableBufferPointer {
                     zerovm_start_alpine(library.path, kernel.path, initramfs.path, disk,
-                                        mode == .system, $0.baseAddress, $0.count)
+                                        mode == .system || mode == .systemNetwork,
+                                        mode == .systemNetwork, $0.baseAddress, $0.count)
                 }
             }
 
@@ -220,6 +235,11 @@ final class AlpineSmokeSession: ObservableObject {
                 status = .shell
                 if output.contains("ZeroVM: persistent system root is mounted.") {
                     log.record("Alpine 持久根文件系统已挂载")
+                }
+                if output.contains("ZeroVM: IPv4 DHCP lease configured.") {
+                    log.record("Alpine 已通过 DHCP 配置 IPv4")
+                } else if output.contains("ZeroVM: IPv4 DHCP setup failed on eth0.") {
+                    log.record("Alpine eth0 DHCP 配置失败")
                 }
                 log.record("Alpine 已启动 PL011 shell")
             }

@@ -6,12 +6,21 @@ root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cache="$root/.build/alpine-smoke"
 variant=AlpineSmoke
 disk_kind=
+initramfs=initramfs.cpio.gz
 case "${1:-}" in
     --persistent) variant=AlpinePersistent; disk_kind=data; disk_size=256M; shift ;;
-    --system) variant=AlpineSystem; disk_kind=system; disk_size=512M; shift ;;
+    --system | --system-network)
+        variant=AlpineSystem
+        disk_kind=system
+        disk_size=512M
+        if [[ "$1" == --system-network ]]; then
+            initramfs=initramfs-network.cpio.gz
+        fi
+        shift
+        ;;
 esac
 if (( $# > 1 )) || [[ "${1:-}" == -* ]]; then
-    echo "Usage: $0 [--persistent | --system] [destination]" >&2
+    echo "Usage: $0 [--persistent | --system | --system-network] [destination]" >&2
     exit 2
 fi
 destination="${1:-$root/dist/$variant}"
@@ -49,6 +58,14 @@ if [[ -n "$disk_kind" ]]; then
         kernel/fs/mbcache.ko
         kernel/lib/crc/crc16.ko
     )
+    if [[ "$initramfs" == initramfs-network.cpio.gz ]]; then
+        module_files+=(
+            kernel/drivers/net/virtio_net.ko
+            kernel/drivers/net/net_failover.ko
+            kernel/net/core/failover.ko
+            kernel/net/packet/af_packet.ko
+        )
+    fi
     extracted=("$kernel_modules/modules.dep")
     for module in "${module_files[@]}"; do
         extracted+=("$kernel_modules/$module")
@@ -76,7 +93,7 @@ if [[ "$variant" == AlpineSystem ]]; then
     install -m 0755 "$root/scripts/alpine-system-init.sh" "$work/root/usr/local/sbin/zerovm-system-init"
 fi
 install -m 0755 "$root/scripts/alpine-smoke-init.sh" "$work/root/init"
-COPYFILE_DISABLE=1 bsdtar --format=newc --uid 0 --gid 0 -czf "$work/initramfs.cpio.gz" -C "$work/root" .
+COPYFILE_DISABLE=1 bsdtar --format=newc --uid 0 --gid 0 -czf "$work/$initramfs" -C "$work/root" .
 
 # Alpine arm64 vmlinuz is an EFI zboot container. QEMU's -kernel accepts the raw ARM64 Image.
 python3 - "$cache/vmlinuz-virt-$version" "$work/Image" <<'PY'
@@ -97,5 +114,5 @@ if image[56:60] != b"ARM\x64":
 Path(sys.argv[2]).write_bytes(image)
 PY
 
-mv "$work/Image" "$work/initramfs.cpio.gz" "$destination/"
+mv "$work/Image" "$work/$initramfs" "$destination/"
 echo "Alpine $version ARM64 boot files prepared in $destination"

@@ -20,6 +20,6 @@ bool zerovm_probe_qemu(const char *path, char *error, size_t capacity);
 // Starts the packaged TCTI core once and returns the host's PL011 socket.
 int zerovm_start_alpine(const char *library_path, const char *kernel_path,
                        const char *initramfs_path, const char *disk_options,
-                       bool system_disk, char *error, size_t capacity);
+                       bool system_disk, bool network, char *error, size_t capacity);
 
 #endif
