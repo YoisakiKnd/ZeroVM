@@ -26,4 +26,12 @@ iOS IPA 将唯一的 QEMU dylib 封装为内嵌框架，由 App 显式加载。�
 
 256 MiB TXM JIT 执行门禁仍为未满足。签名代码对照只验证常规原生 C 调用。自检阶段只加载 QEMU 并解析入口点，尚未启动客户机。未来启动 TCTI 风味时需要锁定 `-smp 1`。原生 TCG 的 Split-W^X 启动参数为 `-accel tcg,thread=multi,tb-size=256,split-wx=on`。
 
+## Alpine TCTI 启动试验
+
+运行 `scripts/prepare-alpine-smoke.sh` 可用 Alpine 3.23.8 官方 ARM64 源文件生成 `dist/AlpineSmoke`。脚本校验内核和最小根文件系统的 SHA-256。将生成的文件夹放到 iPhone 的「文件」里。
+
+用 `tcti` 风味打开 ZeroVM，进入「Alpine 串口启动测试」，选择 `AlpineSmoke` 文件夹。QEMU 以单核和 256 MiB RAM 启动，内核与临时根文件系统从内存运行。看到 PL011 shell 后可输入 `uname -m`，预期返回 `aarch64`。执行 `exit` 后客户机关机。
+
+本试验的文件变更只存在于客机内存中。再次启动客户机需要重新启动 ZeroVM。
+
 自研源码使用 GPL-2.0-or-later。上游库保留各自许可，见 `LICENSE` 和 IPA 内的 `Notices/`。

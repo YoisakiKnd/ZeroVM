@@ -32,6 +32,7 @@ private struct PhaseZeroView: View {
 
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var log = PhaseZeroLog()
+    @StateObject private var alpine = AlpineSmokeSession()
     @State private var available = "等待采样"
     @State private var footprint = "等待采样"
     @State private var debugger = "等待采样"
@@ -47,6 +48,10 @@ private struct PhaseZeroView: View {
 
     private var coreFlavor: String {
         bundle.object(forInfoDictionaryKey: "ZeroVMCoreFlavor") as? String ?? "未知"
+    }
+
+    private var qemuLibraryURL: URL? {
+        bundle.privateFrameworksURL?.appendingPathComponent("ZeroVMQEMU.framework/ZeroVMQEMU")
     }
 
     var body: some View {
@@ -82,6 +87,11 @@ private struct PhaseZeroView: View {
                     LabeledContent("256 MiB TXM JIT", value: "未启用")
                     Button("重新自检") { Task { await runChecks() } }
                         .disabled(isChecking)
+                    if coreFlavor == "tcti", let library = qemuLibraryURL {
+                        NavigationLink("Alpine 串口启动测试") {
+                            AlpineSmokeView(session: alpine, library: library, log: log)
+                        }
+                    }
                 }
 
                 Section("设备日志") {
@@ -170,12 +180,11 @@ private struct PhaseZeroView: View {
         canary = String(format: "%d · %.4f ms", value, elapsed)
         log.record("签名指令对照 \(canary)，TXM JIT 未启用")
 
-        guard let frameworks = bundle.privateFrameworksURL else {
+        guard let libraryURL = qemuLibraryURL else {
             qemuResult = "Frameworks 目录缺失"
             log.record("QEMU \(qemuResult)")
             return
         }
-        let libraryURL = frameworks.appendingPathComponent("ZeroVMQEMU.framework/ZeroVMQEMU")
         let check = await Task.detached(priority: .userInitiated) {
             var error = [CChar](repeating: 0, count: 2048)
             let success = libraryURL.path.withCString { path in

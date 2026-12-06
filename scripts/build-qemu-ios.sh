@@ -99,6 +99,10 @@ for symbol in qemu_init qemu_main_loop qemu_cleanup; do
     grep -qx "_$symbol" "$build_dir/exports.txt" || fail "Missing QEMU symbol $symbol"
     printf 'Export: %s\n' "$symbol" >> "$report"
 done
+if [[ "$flavor" == tcti ]]; then
+    grep -qx "_bql_unlock" "$build_dir/exports.txt" || fail "Missing embedding shutdown symbol bql_unlock"
+    printf 'Export: bql_unlock\n' >> "$report"
+fi
 printf '%s\n' "$flavor" > "$output_dir/flavor.txt"
 echo "Built $library"
 

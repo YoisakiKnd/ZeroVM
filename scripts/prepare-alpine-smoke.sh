@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+set -euo pipefail
+
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+cache="$root/.build/alpine-smoke"
+destination="${1:-$root/dist/AlpineSmoke}"
+version=3.23.8
+release=https://dl-cdn.alpinelinux.org/alpine/v3.23/releases/aarch64
+minirootfs="alpine-minirootfs-$version-aarch64.tar.gz"
+mkdir -p "$cache" "$destination"
+work=$(mktemp -d "$cache/build.XXXXXX")
+trap 'rm -rf "$work"' EXIT
+
+fetch() {
+    local name="$1" url="$2" expected="$3"
+    local archive="$cache/$name"
+    if [[ ! -f "$archive" ]] || [[ "$(shasum -a 256 "$archive" | awk '{print $1}')" != "$expected" ]]; then
+        curl --fail --silent --show-error --location --retry 3 \
+            --proto '=https' --proto-redir '=https' -o "$work/$name" "$url"
+        echo "$expected  $work/$name" | shasum -a 256 -c -
+        mv "$work/$name" "$archive"
+    fi
+}
+
+fetch "$minirootfs" "$release/$minirootfs" 3f1bd6811370264cc363bb991ff15ac67621b239ea6e25ff2eb22af3d0641473
+fetch "vmlinuz-virt-$version" "$release/netboot-$version/vmlinuz-virt" 4ac63d06e6cf5820905ffa7741292cfbe90fb0cf1edba4c42e871f6daf699437
+
+mkdir "$work/root"
+tar -xzf "$cache/$minirootfs" --no-same-owner -C "$work/root"
+install -m 0755 "$root/scripts/alpine-smoke-init.sh" "$work/root/init"
+COPYFILE_DISABLE=1 bsdtar --format=newc --uid 0 --gid 0 -czf "$work/initramfs.cpio.gz" -C "$work/root" .
+
+# Alpine arm64 vmlinuz is an EFI zboot container. QEMU's -kernel accepts the raw ARM64 Image.
+python3 - "$cache/vmlinuz-virt-$version" "$work/Image" <<'PY'
+import gzip
+import struct
+import sys
+from pathlib import Path
+
+wrapped = Path(sys.argv[1]).read_bytes()
+if wrapped[:8] != b"MZ\0\0zimg" or wrapped[24:28] != b"gzip":
+    raise SystemExit("Unexpected Alpine EFI zboot format")
+offset, size = struct.unpack_from("<II", wrapped, 8)
+if offset > len(wrapped) or size > len(wrapped) - offset:
+    raise SystemExit("Alpine zboot payload is truncated")
+image = gzip.decompress(wrapped[offset:offset + size])
+if image[56:60] != b"ARM\x64":
+    raise SystemExit("Alpine payload is not an ARM64 Linux Image")
+Path(sys.argv[2]).write_bytes(image)
+PY
+
+mv "$work/Image" "$work/initramfs.cpio.gz" "$destination/"
+echo "Alpine $version ARM64 boot files prepared in $destination"

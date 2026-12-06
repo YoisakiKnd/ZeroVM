@@ -3,6 +3,7 @@
 #include "ZeroVMBridge.h"
 
 #include <dlfcn.h>
+#include <errno.h>
 #include <libkern/OSByteOrder.h>
 #include <mach-o/loader.h>
 #include <pthread.h>
@@ -10,6 +11,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/proc.h>
+#include <sys/socket.h>
+#include <sys/time.h>
 #include <sys/sysctl.h>
 #include <unistd.h>
 
@@ -123,35 +126,199 @@ int zerovm_signed_canary(void)
     return 42;
 }
 
-bool zerovm_probe_qemu(const char *path, char *error, size_t capacity)
+typedef struct {
+    void (*initialize)(int, char **);
+    int (*main_loop)(void);
+    void (*cleanup)(int);
+    void (*unlock)(void);
+} QEMUEntries;
+
+static bool resolve_qemu(const char *path, QEMUEntries *entries, bool booting,
+                         char *error, size_t capacity)
 {
     static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
     static void *library;
-    const char *required[] = { "qemu_init", "qemu_main_loop", "qemu_cleanup" };
-    bool ready = true;
 
     pthread_mutex_lock(&lock);
     if (!library) {
         library = dlopen(path, RTLD_LOCAL | RTLD_LAZY | RTLD_FIRST);
-    }
-    if (!library) {
-        const char *message = dlerror();
-        snprintf(error, capacity, "%s", message ? message : "dlopen failed");
-        ready = false;
-    } else {
-        for (size_t i = 0; i < sizeof(required) / sizeof(required[0]); ++i) {
-            dlerror();
-            void *symbol = dlsym(library, required[i]);
+        if (!library) {
             const char *message = dlerror();
-            if (!symbol || message) {
-                snprintf(error, capacity, "%s: %s", required[i],
-                         message ? message : "missing symbol");
-                ready = false;
-                break;
-            }
+            snprintf(error, capacity, "%s", message ? message : "dlopen failed");
         }
     }
     // Keep the library resident since its constructors register QEMU types.
+    void *handle = library;
     pthread_mutex_unlock(&lock);
-    return ready;
+    if (!handle) {
+        return false;
+    }
+
+    const char *required[] = { "qemu_init", "qemu_main_loop", "qemu_cleanup", "bql_unlock" };
+    void *symbols[sizeof(required) / sizeof(required[0])] = {0};
+    size_t count = booting ? 4 : 3;
+    for (size_t i = 0; i < count; ++i) {
+        dlerror();
+        symbols[i] = dlsym(handle, required[i]);
+        const char *message = dlerror();
+        if (!symbols[i] || message) {
+            snprintf(error, capacity, "%s: %s", required[i],
+                     message ? message : "missing symbol");
+            return false;
+        }
+    }
+
+    *entries = (QEMUEntries){
+        .initialize = (void (*)(int, char **))symbols[0],
+        .main_loop = (int (*)(void))symbols[1],
+        .cleanup = (void (*)(int))symbols[2],
+        .unlock = (void (*)(void))symbols[3],
+    };
+    return true;
+}
+
+bool zerovm_probe_qemu(const char *path, char *error, size_t capacity)
+{
+    QEMUEntries entries;
+    return resolve_qemu(path, &entries, false, error, capacity);
+}
+
+typedef struct {
+    QEMUEntries entries;
+    char *kernel;
+    char *initramfs;
+    int serial_fd;
+    int completion_fd;
+} AlpineBoot;
+
+static void free_boot(AlpineBoot *boot)
+{
+    free(boot->kernel);
+    free(boot->initramfs);
+    free(boot);
+}
+
+static void *run_alpine(void *context)
+{
+    AlpineBoot *boot = context;
+    pthread_setname_np("ZeroVM TCTI");
+
+    char serial_option[64];
+    snprintf(serial_option, sizeof(serial_option), "socket,id=pl011,fd=%d,server=off",
+             boot->serial_fd);
+    char *argv[] = {
+        "qemu-system-aarch64",
+        "-machine", "virt,gic-version=3,virtualization=off",
+        "-cpu", "max,pauth-impdef=on,sve=off,sme=off",
+        "-accel", "tcg,thread=single,tb-size=64,split-wx=off",
+        "-smp", "1", "-m", "256M",
+        "-nodefaults", "-display", "none", "-audio", "none",
+        "-nic", "none", "-monitor", "none", "-no-reboot",
+        "-chardev", serial_option, "-serial", "chardev:pl011",
+        "-kernel", boot->kernel, "-initrd", boot->initramfs,
+        "-append", "console=ttyAMA0,115200 earlycon rdinit=/init",
+        NULL,
+    };
+
+    const int argc = (int)(sizeof(argv) / sizeof(argv[0])) - 1;
+    boot->entries.initialize(argc, argv);
+    int status = boot->entries.main_loop();
+    boot->entries.cleanup(status);
+    // Normal QEMU exit runs on this thread with the big QEMU lock held.
+    boot->entries.unlock();
+
+    // QEMU owns serial_fd. The duplicate lets us signal EOF after cleanup finishes.
+    shutdown(boot->completion_fd, SHUT_WR);
+    close(boot->completion_fd);
+    free_boot(boot);
+    return NULL;
+}
+
+int zerovm_start_alpine(const char *library_path, const char *kernel_path,
+                       const char *initramfs_path, char *error, size_t capacity)
+{
+    static pthread_mutex_t start_lock = PTHREAD_MUTEX_INITIALIZER;
+    static bool started;
+    int sockets[2] = { -1, -1 };
+    int completion_fd = -1;
+    int serial_fd = -1;
+    AlpineBoot *boot = NULL;
+    pthread_attr_t attributes;
+    bool attributes_ready = false;
+    int failure = 0;
+
+    pthread_mutex_lock(&start_lock);
+    if (started) {
+        snprintf(error, capacity, "Restart ZeroVM to start another Alpine session");
+        goto done;
+    }
+
+    boot = calloc(1, sizeof(*boot));
+    if (!boot) {
+        failure = ENOMEM;
+        goto done;
+    }
+    if (!resolve_qemu(library_path, &boot->entries, true, error, capacity)) {
+        goto done;
+    }
+
+    boot->kernel = strdup(kernel_path);
+    boot->initramfs = strdup(initramfs_path);
+    if (!boot->kernel || !boot->initramfs) {
+        failure = ENOMEM;
+        goto done;
+    }
+
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, sockets) != 0) {
+        failure = errno;
+        goto done;
+    }
+    completion_fd = dup(sockets[1]);
+    int no_sigpipe = 1;
+    struct timeval send_timeout = { .tv_sec = 1 };
+    if (completion_fd < 0 ||
+        setsockopt(sockets[0], SOL_SOCKET, SO_NOSIGPIPE, &no_sigpipe, sizeof(no_sigpipe)) != 0 ||
+        setsockopt(sockets[0], SOL_SOCKET, SO_SNDTIMEO, &send_timeout, sizeof(send_timeout)) != 0) {
+        failure = errno;
+        goto done;
+    }
+    boot->serial_fd = sockets[1];
+    boot->completion_fd = completion_fd;
+
+    failure = pthread_attr_init(&attributes);
+    if (failure != 0) {
+        goto done;
+    }
+    attributes_ready = true;
+    failure = pthread_attr_setdetachstate(&attributes, PTHREAD_CREATE_DETACHED);
+    if (failure != 0) {
+        goto done;
+    }
+    failure = pthread_attr_set_qos_class_np(&attributes, QOS_CLASS_USER_INTERACTIVE, 0);
+    if (failure != 0) {
+        goto done;
+    }
+
+    pthread_t worker;
+    failure = pthread_create(&worker, &attributes, run_alpine, boot);
+    if (failure == 0) {
+        started = true;
+        serial_fd = sockets[0];
+    }
+
+done:
+    if (attributes_ready) {
+        pthread_attr_destroy(&attributes);
+    }
+    if (serial_fd < 0) {
+        if (failure != 0) {
+            snprintf(error, capacity, "Alpine worker: %s", strerror(failure));
+        }
+        if (sockets[0] >= 0) close(sockets[0]);
+        if (sockets[1] >= 0) close(sockets[1]);
+        if (completion_fd >= 0) close(completion_fd);
+        if (boot) free_boot(boot);
+    }
+    pthread_mutex_unlock(&start_lock);
+    return serial_fd;
 }
