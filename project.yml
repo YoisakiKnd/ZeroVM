@@ -29,10 +29,26 @@ targets:
         SUPPORTED_PLATFORMS: iphoneos
         ARCHS: arm64
         LD_RUNPATH_SEARCH_PATHS: '$(inherited) @executable_path/Frameworks'
+  ZeroVMTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - Tests/VMCoreTests
+    dependencies:
+      - target: ZeroVM
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        SUPPORTED_PLATFORMS: iphoneos
+        ARCHS: arm64
 schemes:
   ZeroVM:
     build:
       targets:
         ZeroVM: all
+        ZeroVMTests: test
+    test:
+      targets:
+        - ZeroVMTests
     run:
       config: Debug

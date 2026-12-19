@@ -31,7 +31,8 @@ private struct PhaseZeroView: View {
     }
 
     @Environment(\.scenePhase) private var scenePhase
-    @StateObject private var log = PhaseZeroLog()
+    @StateObject private var log: PhaseZeroLog
+    @StateObject private var vm: VirtualMachineController
     @State private var available = "等待采样"
     @State private var footprint = "等待采样"
     @State private var debugger = "等待采样"
@@ -41,9 +42,16 @@ private struct PhaseZeroView: View {
     @State private var didStart = false
     @State private var isChecking = false
     @State private var copied = false
+    @State private var copiedTestReport = false
 
     private let memoryEntitlement = "com.apple.developer.kernel.increased-memory-limit"
     private let bundle = Bundle.main
+
+    init() {
+        let log = PhaseZeroLog()
+        _log = StateObject(wrappedValue: log)
+        _vm = StateObject(wrappedValue: VirtualMachineController(log: log))
+    }
 
     private var coreFlavor: String {
         bundle.object(forInfoDictionaryKey: "ZeroVMCoreFlavor") as? String ?? "未知"
@@ -52,6 +60,50 @@ private struct PhaseZeroView: View {
     var body: some View {
         NavigationStack {
             List {
+                Section("M1 · Linux 启动实验") {
+                    Text("通过“文件”App 将固定 ARM64 Linux 内核和 initramfs 放入 ZeroVM/Guest。")
+                        .font(.footnote)
+                    LabeledContent("内核", value: "Guest/Image")
+                    LabeledContent("初始内存盘", value: "Guest/initramfs")
+                    LabeledContent("状态", value: vm.machine.state.displayName)
+                    Button("启动 TCTI Linux") { vm.startDefaultGuest(coreFlavor: coreFlavor) }
+                        .disabled(!vm.machine.canStart || coreFlavor.lowercased() != "tcti")
+                    Button("请求客户机关机") { vm.requestPowerDown() }
+                        .disabled(!vm.machine.canPowerDown)
+                    if coreFlavor.lowercased() != "tcti" {
+                        Text("当前为 \(coreFlavor) IPA；M1 首次启动实验仅允许 TCTI。")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                    Text("每个 App 进程只能启动一次；“运行中”仅表示 QEMU 线程已创建，引导结果以串口为准。")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                    if let error = vm.lastError {
+                        Text(error).foregroundStyle(.red)
+                    }
+                    Button(copiedTestReport ? "已复制完整测试报告" : "复制完整测试报告") {
+                        let device = "Device: \(UIDevice.current.model), iOS \(UIDevice.current.systemVersion)\n"
+                        UIPasteboard.general.string = device + vm.makeTestReport(coreFlavor: coreFlavor)
+                        copiedTestReport = true
+                    }
+                    if !vm.qemuOutputText.isEmpty {
+                        Text("QEMU 输出与错误")
+                            .font(.footnote)
+                        Text(vm.qemuOutputText)
+                            .font(.caption.monospaced())
+                            .textSelection(.enabled)
+                        Text("Documents/Logs/zerovm-qemu-output.log")
+                            .font(.footnote.monospaced())
+                            .foregroundStyle(.secondary)
+                    }
+                    Text(vm.serialText.isEmpty ? "等待串口输出" : vm.serialText)
+                        .font(.caption.monospaced())
+                        .textSelection(.enabled)
+                    Text("Documents/Logs/zerovm-serial.log")
+                        .font(.footnote.monospaced())
+                        .foregroundStyle(.secondary)
+                }
+
                 Section("设备与签名") {
                     LabeledContent("iOS", value: UIDevice.current.systemVersion)
                     LabeledContent("QEMU 风味", value: coreFlavor)
@@ -101,7 +153,7 @@ private struct PhaseZeroView: View {
                         .textSelection(.enabled)
                 }
             }
-            .navigationTitle("ZeroVM · Phase 0")
+            .navigationTitle("ZeroVM · M1")
         }
         .task(id: scenePhase) {
             guard scenePhase == .active else { return }
@@ -186,7 +238,7 @@ private struct PhaseZeroView: View {
             return success ? nil : String(cString: error)
         }.value
         qemuResult = check == nil ? "通过" : "失败"
-        log.record(check.map { "QEMU 载入失败 \($0)" } ?? "QEMU 载入成功，3 个入口点已解析")
+        log.record(check.map { "QEMU 载入失败 \($0)" } ?? "QEMU 载入成功，M1 入口点已解析")
     }
 
     private func readSignature() -> SignatureState {

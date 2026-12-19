@@ -57,7 +57,8 @@ jobs:
         if: matrix.flavor == 'jit'
         run: |
           tar -cf dist/zerovm-corresponding-source.tar \
-            LICENSE README.md project.yml Sources Resources scripts patches .github/workflows \
+            LICENSE README.md ROADMAP.md Package.swift project.yml \
+            Sources Resources Tests Documentation scripts patches .github/workflows \
             -C .build/ios-arm64/downloads .
       - uses: actions/upload-artifact@v4
         if: matrix.flavor == 'jit'

@@ -14,11 +14,24 @@ permissions:
   contents: read
 
 jobs:
+  test:
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Run VMCore and C bridge tests
+        run: |
+          swift test
+          swift run VMCoreOfflineTests
+          scripts/test-runtime-host.sh
+
   core:
     uses: ./.github/workflows/build-core-libs.yml
 
   ipa:
-    needs: core
+    needs: [core, test]
     runs-on: macos-15
     timeout-minutes: 25
     strategy:

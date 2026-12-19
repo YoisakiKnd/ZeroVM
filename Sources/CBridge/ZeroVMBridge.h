@@ -18,4 +18,11 @@ const uint8_t *zerovm_entitlements_xml(const uint8_t *image, size_t image_size,
 int zerovm_signed_canary(void);
 bool zerovm_probe_qemu(const char *path, char *error, size_t capacity);
 
+typedef void (*ZeroVMQEMUCompletion)(void *context, int status);
+bool zerovm_start_qemu(const char *path, const char *stdio_path,
+                       int argc, const char *const argv[],
+                       void *completion_context, ZeroVMQEMUCompletion completion,
+                       char *error, size_t capacity);
+bool zerovm_qemu_request_powerdown(char *error, size_t capacity);
+
 #endif

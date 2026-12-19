@@ -1,0 +1,3 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# guest|version|filename|SHA-256|URL
+alpine-standard|3.21.3|alpine-standard-3.21.3-aarch64.iso|ff4f3dce9b76f5d67abe79d4a086f077ab7377bf12133af028111f780f1a5051|https://dl-cdn.alpinelinux.org/alpine/v3.21/releases/aarch64/alpine-standard-3.21.3-aarch64.iso

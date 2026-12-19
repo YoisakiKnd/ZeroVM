@@ -127,7 +127,10 @@ bool zerovm_probe_qemu(const char *path, char *error, size_t capacity)
 {
     static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
     static void *library;
-    const char *required[] = { "qemu_init", "qemu_main_loop", "qemu_cleanup" };
+    const char *required[] = {
+        "qemu_init", "qemu_main_loop", "qemu_cleanup",
+        "bql_unlock", "qemu_system_powerdown_request"
+    };
     bool ready = true;
 
     pthread_mutex_lock(&lock);
