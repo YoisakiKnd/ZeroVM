@@ -24,9 +24,7 @@ int qemu_main_loop(void)
         return 20;
     }
     step = 2;
-    while (!powerdown) {
-        usleep(1000);
-    }
+    usleep(20000);
     return 0;
 }
 

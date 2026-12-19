@@ -68,8 +68,6 @@ private struct PhaseZeroView: View {
                     LabeledContent("状态", value: vm.machine.state.displayName)
                     Button("启动 TCTI Linux") { vm.startDefaultGuest(coreFlavor: coreFlavor) }
                         .disabled(!vm.machine.canStart || coreFlavor.lowercased() != "tcti")
-                    Button("请求客户机关机") { vm.requestPowerDown() }
-                        .disabled(!vm.machine.canPowerDown)
                     if coreFlavor.lowercased() != "tcti" {
                         Text("当前为 \(coreFlavor) IPA；M1 首次启动实验仅允许 TCTI。")
                             .font(.footnote)

@@ -86,17 +86,6 @@ final class VirtualMachineController: ObservableObject {
         }
     }
 
-    func requestPowerDown() {
-        guard machine.canPowerDown else { return }
-        do {
-            try runtime.requestPowerDown()
-            _ = machine.beginPowerDown()
-            log.record("已请求客户机 ACPI 关机")
-        } catch {
-            present(error)
-        }
-    }
-
     func makeTestReport(coreFlavor: String) -> String {
         """
         ZeroVM M1 test report

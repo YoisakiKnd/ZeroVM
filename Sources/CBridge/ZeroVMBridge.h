@@ -23,6 +23,4 @@ bool zerovm_start_qemu(const char *path, const char *stdio_path,
                        int argc, const char *const argv[],
                        void *completion_context, ZeroVMQEMUCompletion completion,
                        char *error, size_t capacity);
-bool zerovm_qemu_request_powerdown(char *error, size_t capacity);
-
 #endif

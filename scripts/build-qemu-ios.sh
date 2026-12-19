@@ -95,7 +95,7 @@ report="$output_dir/audit.txt"
 printf 'QEMU flavor: %s\niOS deployment target: %s\n' "$flavor" "$MIN_IOS" > "$report"
 audit_ios_dylib "$library" "$report"
 xcrun nm -gUj "$library" > "$build_dir/exports.txt"
-for symbol in qemu_init qemu_main_loop qemu_cleanup bql_unlock qemu_system_powerdown_request; do
+for symbol in qemu_init qemu_main_loop qemu_cleanup bql_unlock; do
     grep -qx "_$symbol" "$build_dir/exports.txt" || fail "Missing QEMU symbol $symbol"
     printf 'Export: %s\n' "$symbol" >> "$report"
 done

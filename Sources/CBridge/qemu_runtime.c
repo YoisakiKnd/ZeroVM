@@ -16,7 +16,6 @@ typedef void (*qemu_init_fn)(int argc, char **argv);
 typedef int (*qemu_main_loop_fn)(void);
 typedef void (*qemu_cleanup_fn)(int status);
 typedef void (*bql_unlock_fn)(void);
-typedef void (*qemu_powerdown_fn)(void);
 
 typedef struct {
     int argc;
@@ -26,7 +25,6 @@ typedef struct {
     qemu_main_loop_fn main_loop;
     qemu_cleanup_fn cleanup;
     bql_unlock_fn unlock_bql;
-    qemu_powerdown_fn powerdown;
     void *completion_context;
     ZeroVMQEMUCompletion completion;
 } zerovm_qemu_runtime;
@@ -197,9 +195,7 @@ bool zerovm_start_qemu(const char *path, const char *stdio_path,
     runtime->main_loop = (qemu_main_loop_fn)dlsym(library, "qemu_main_loop");
     runtime->cleanup = (qemu_cleanup_fn)dlsym(library, "qemu_cleanup");
     runtime->unlock_bql = (bql_unlock_fn)dlsym(library, "bql_unlock");
-    runtime->powerdown = (qemu_powerdown_fn)dlsym(library, "qemu_system_powerdown_request");
-    if (!runtime->init || !runtime->main_loop || !runtime->cleanup ||
-        !runtime->unlock_bql || !runtime->powerdown) {
+    if (!runtime->init || !runtime->main_loop || !runtime->cleanup || !runtime->unlock_bql) {
         copy_error(error, capacity, "QEMU is missing one or more M1 runtime symbols");
         free_runtime(runtime);
         return false;
@@ -263,18 +259,5 @@ bool zerovm_start_qemu(const char *path, const char *stdio_path,
         return false;
     }
     // Keep the library and its registered QEMU types resident for the process.
-    return true;
-}
-
-bool zerovm_qemu_request_powerdown(char *error, size_t capacity)
-{
-    pthread_mutex_lock(&qemu_lock);
-    qemu_powerdown_fn powerdown = qemu_running && active_runtime ? active_runtime->powerdown : NULL;
-    pthread_mutex_unlock(&qemu_lock);
-    if (!powerdown) {
-        copy_error(error, capacity, "QEMU is not running");
-        return false;
-    }
-    powerdown();
     return true;
 }

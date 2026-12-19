@@ -48,14 +48,6 @@ int main(int argc, char **argv)
         fprintf(stderr, "start failed: %s\n", error);
         return 3;
     }
-    if (strcmp(argv[2], "normal") == 0) {
-        usleep(20000);
-        if (!zerovm_qemu_request_powerdown(error, sizeof(error))) {
-            fprintf(stderr, "powerdown failed: %s\n", error);
-            return 4;
-        }
-    }
-
     int status = wait_for_completion();
     if (strcmp(argv[2], "fatal") == 0) {
         if (status != -1) {
@@ -72,10 +64,6 @@ int main(int argc, char **argv)
         if (!final_step || final_step() != 4) {
             fprintf(stderr, "QEMU lifecycle order was not init/main-loop/cleanup/unlock\n");
             return 7;
-        }
-        if (zerovm_qemu_request_powerdown(error, sizeof(error))) {
-            fprintf(stderr, "power-down unexpectedly succeeded after completion\n");
-            return 8;
         }
         const char *again[] = { "qemu-system-aarch64", "normal" };
         if (zerovm_start_qemu(argv[1], argv[3], 2, again, NULL, completed_qemu,

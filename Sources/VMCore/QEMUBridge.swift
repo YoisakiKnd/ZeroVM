@@ -9,7 +9,6 @@ protocol QEMUControlling {
         arguments: [String],
         completion: @escaping (Int32) -> Void
     ) throws
-    func requestPowerDown() throws
 }
 
 final class QEMUBridge: QEMUControlling {
@@ -85,13 +84,5 @@ final class QEMUBridge: QEMUControlling {
             Unmanaged<CompletionBox>.fromOpaque(context).release()
             throw BridgeError.runtime(String(cString: error))
         }
-    }
-
-    func requestPowerDown() throws {
-        var error = [CChar](repeating: 0, count: 2048)
-        let success = error.withUnsafeMutableBufferPointer {
-            zerovm_qemu_request_powerdown($0.baseAddress, $0.count)
-        }
-        guard success else { throw BridgeError.runtime(String(cString: error)) }
     }
 }
